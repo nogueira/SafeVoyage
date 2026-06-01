@@ -86,12 +86,9 @@ print(f"Python: {sys.version.split()[0]}")
 modules = [
     ("cv2",         "OpenCV"),
     ("mediapipe",   "MediaPipe"),
-    ("onnxruntime", "ONNX Runtime"),
     ("pygame",      "Pygame"),
     ("numpy",       "NumPy"),
-    ("scipy",       "SciPy"),
-    ("PIL",         "Pillow"),
-    ("RPi.GPIO",    "RPi.GPIO"),
+    ("lgpio",       "lgpio"),
 ]
 
 all_ok = True

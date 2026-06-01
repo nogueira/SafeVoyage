@@ -114,7 +114,7 @@ def main():
     if not simulate:
         from src.detector import FaceDetector
         from src.features import FeatureExtractor
-        detector  = FaceDetector()
+        detector  = FaceDetector(draw_landmarks=SHOW_LANDMARKS)
         extractor = FeatureExtractor(FRAME_WIDTH, FRAME_HEIGHT)
     else:
         extractor = None
@@ -193,6 +193,7 @@ def main():
             features    = feat,
             fps         = fps_display if SHOW_FPS else None,
             simulated   = simulate,
+            microsleep  = scorer.microsleep,
         )
 
         if not dashboard.is_running():

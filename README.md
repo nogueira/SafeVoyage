@@ -108,8 +108,8 @@ drowsafe/
 ### 1. Clone the repo
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/drowsafe.git
-cd drowsafe
+git clone https://github.com/nogueira/SafeVoyage.git
+cd SafeVoyage
 ```
 
 ### 2. Run the setup script (first time only)
@@ -146,8 +146,8 @@ All thresholds are in `config/config.py`. Key parameters:
 
 | Parameter | Default | Description |
 |---|---|---|
-| `EAR_THRESHOLD` | 0.22 | Eye aspect ratio below this = closed |
-| `MAR_THRESHOLD` | 0.6 | Mouth aspect ratio above this = yawning |
+| `EAR_THRESHOLD` | 0.13 | Eye aspect ratio below this = closed (tune per driver) |
+| `MAR_THRESHOLD` | 0.45 | Mouth aspect ratio above this = yawning |
 | `PERCLOS_THRESHOLD` | 0.15 | >15% eye closure per minute = drowsy |
 | `WARNING_SCORE` | 40 | Fatigue score to trigger level 1 alert |
 | `CRITICAL_SCORE` | 70 | Fatigue score to trigger level 2 alert |
@@ -173,10 +173,9 @@ Quick reference:
 |---|---|
 | Language | Python 3.11 |
 | Face landmarks | MediaPipe Face Mesh |
-| Inference runtime | ONNX Runtime |
 | Camera I/O | OpenCV + libcamera |
 | Dashboard UI | Pygame |
-| GPIO control | RPi.GPIO |
+| GPIO control | lgpio (Pi 5 / Bookworm) |
 | OS | Raspberry Pi OS 64-bit (Bookworm) |
 
 ---

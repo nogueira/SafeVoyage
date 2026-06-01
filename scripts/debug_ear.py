@@ -16,7 +16,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from config.config import FRAME_WIDTH, FRAME_HEIGHT, FRAME_RATE, CAMERA_FLIP, EAR_THRESHOLD, EAR_CONSEC_FRAMES
+from config.config import FRAME_WIDTH, FRAME_HEIGHT, FRAME_RATE, CAMERA_FLIP, EAR_THRESHOLD, EAR_CONSEC_FRAMES, EAR_RECOVERY_FRAMES
 from src.camera   import Camera
 from src.detector import FaceDetector
 from src.features import FeatureExtractor
@@ -55,7 +55,7 @@ try:
             ear_high  = 0
         else:
             ear_high += 1
-            if ear_high >= EAR_CONSEC_FRAMES:
+            if ear_high >= EAR_RECOVERY_FRAMES:   # match scorer/dashboard recovery
                 ear_low = 0
 
         warn = ear_low >= EAR_CONSEC_FRAMES

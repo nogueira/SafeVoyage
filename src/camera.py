@@ -64,8 +64,12 @@ class Picamera2Camera:
         self._flip  = flip
         self._cam   = Picamera2()
 
+        # picamera2 channel-order gotcha: the format string is the OPPOSITE of
+        # the resulting numpy byte order. "RGB888" yields a numpy array in BGR
+        # order (what OpenCV expects), which we convert once to RGB below for
+        # MediaPipe + Pygame. VERIFY on hardware if colours look swapped.
         config = self._cam.create_video_configuration(
-            main={"size": (width, height), "format": "BGR888"},
+            main={"size": (width, height), "format": "RGB888"},
             controls={"FrameRate": fps},
         )
         self._cam.configure(config)
@@ -77,19 +81,12 @@ class Picamera2Camera:
         if frame is None:
             return None
 
-        # Normalise to 3-channel
-        if frame.ndim == 2:
-            frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
-            frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        elif frame.shape[2] == 4:
-            frame = frame[:, :, :3]
-
-        # BGR888 from picamera2 — convert to RGB for the pipeline
-        if frame.ndim == 2:
+        # Single, unambiguous normalisation to 3-channel RGB.
+        if frame.ndim == 2:                       # grayscale
             frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
-        elif frame.shape[2] == 4:
+        elif frame.shape[2] == 4:                 # BGRA -> RGB
             frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2RGB)
-        elif frame.shape[2] == 3:
+        else:                                     # 3-channel BGR -> RGB
             frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
         if self._flip:
@@ -165,12 +162,20 @@ class Camera:
         return isinstance(self._backend, SimulatedCamera)
 
     def release(self):
-        if self._backend:
-            self._backend.release()
-        log.info("Camera released.")
+        # Idempotent — safe to call from both explicit shutdown and __del__.
+        if self._backend is not None:
+            try:
+                self._backend.release()
+            except Exception:
+                pass
+            self._backend = None
+            log.info("Camera released.")
 
     def __del__(self):
-        self.release()
+        try:
+            self.release()
+        except Exception:
+            pass
 
 
 class _OpenCVCamera:

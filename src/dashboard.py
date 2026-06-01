@@ -1,36 +1,40 @@
 """
 DrowSAFE — Dashboard UI.
 
-Pygame-based fullscreen dashboard for the Raspberry Pi Touch Display v1.1.
-Shows live camera feed, fatigue score, alert level, and key metrics.
+Pygame fullscreen dashboard for the Raspberry Pi Touch Display v1.1 (800×480).
+Redesigned for a clean, product-grade look: brand title bar, circular fatigue
+gauge, metric chips with mini-bars, and a colour-coded alert banner.
 
 Layout (800×480)
 ----------------
-  ┌──────────────────────────────────────────┐
-  │  CAMERA FEED (left 60%)   │  METRICS     │
-  │                           │  (right 40%) │
-  │                           │  Score gauge │
-  │                           │  EAR / MAR   │
-  │                           │  Head pose   │
-  │                           │  PERCLOS     │
-  │  ALERT BANNER (bottom)                   │
-  └──────────────────────────────────────────┘
+  ┌───────────────────────────────────────────────┐
+  │  ● DrowSAFE            [STATUS PILL]   12.3 fps │  title bar
+  ├──────────────────────────────┬────────────────┤
+  │                              │   ◜ SCORE ◝     │
+  │        CAMERA FEED           │   (   72   )    │  circular gauge
+  │      (rounded border)        │   EAR ▮▮▯ 0.11  │
+  │                              │   MAR ▮▯▯ 0.32  │  metric chips
+  │                              │   NOD ▮▯▯  +4°  │
+  ├───────────────────────────────────────────────┤
+  │  ⛔  WAKE UP — Pull over immediately!           │  alert banner
+  └───────────────────────────────────────────────┘
 """
 
-import sys
+import math
 import logging
 import numpy as np
 
 log = logging.getLogger("drowsafe.dashboard")
 
 try:
-    from config.config import EAR_THRESHOLD, EAR_CONSEC_FRAMES, EAR_RECOVERY_FRAMES, MAR_THRESHOLD, HEAD_PITCH_THRESHOLD
+    from config.config import (
+        EAR_THRESHOLD, MAR_THRESHOLD, HEAD_PITCH_THRESHOLD, HEAD_PITCH_OFFSET,
+    )
 except ImportError:
-    EAR_THRESHOLD        = 0.22
-    EAR_CONSEC_FRAMES    = 20
-    EAR_RECOVERY_FRAMES  = 3
-    MAR_THRESHOLD        = 0.45
+    EAR_THRESHOLD = 0.13
+    MAR_THRESHOLD = 0.45
     HEAD_PITCH_THRESHOLD = 20
+    HEAD_PITCH_OFFSET = 0
 
 try:
     import pygame
@@ -39,83 +43,88 @@ except ImportError:
     _PYGAME_AVAILABLE = False
     log.warning("Pygame not available — dashboard disabled.")
 
-# Alert level colours (RGB)
+# ---- Palette ---------------------------------------------------------------
 COLOURS = {
-    0: (39,  174,  96),   # Green  — ALERT
-    1: (243, 156,  18),   # Amber  — WARNING
-    2: (231,  76,  60),   # Red    — CRITICAL
+    0: (46, 204, 113),    # Green  — ALERT
+    1: (243, 156, 18),    # Amber  — WARNING
+    2: (231, 76, 60),     # Red    — CRITICAL
 }
-
-LABEL_COLOURS = {
-    0: "ALERT",
-    1: "WARNING ⚠",
-    2: "CRITICAL ⛔",
+COLOURS_DIM = {
+    0: (24, 78, 52),
+    1: (92, 60, 12),
+    2: (92, 30, 24),
 }
+STATUS_TEXT = {0: "MONITORING", 1: "WARNING", 2: "CRITICAL"}
 
-BG_COLOUR     = (18,  18,  18)   # Dark background
+BG_TOP        = (16, 18, 22)
+BG_BASE       = (12, 13, 16)
+PANEL         = (26, 28, 34)
+PANEL_EDGE    = (44, 48, 58)
 TEXT_PRIMARY  = (236, 240, 241)
-TEXT_SECONDARY= (149, 165, 166)
+TEXT_SECONDARY= (140, 150, 162)
+TRACK         = (40, 44, 52)
 
 
 class Dashboard:
     """Pygame fullscreen dashboard."""
 
-    CAM_W_RATIO = 0.60   # Camera feed takes 60% of display width
+    CAM_W_RATIO = 0.60
+    TITLE_H     = 44
+    BANNER_H    = 56
 
     def __init__(self, width: int = 800, height: int = 480, fullscreen: bool = True):
-        self._width      = width
-        self._height     = height
-        self._running    = _PYGAME_AVAILABLE
-        self._screen     = None
-        self._clock      = None
-        self._font_large = None
-        self._font_med   = None
-        self._font_small = None
+        self._width   = width
+        self._height  = height
+        self._running = _PYGAME_AVAILABLE
+        self._screen  = None
+        self._clock   = None
 
         if not _PYGAME_AVAILABLE:
             return
 
         pygame.init()
-        flags = pygame.FULLSCREEN | pygame.NOFRAME if fullscreen else 0
+        flags = (pygame.FULLSCREEN | pygame.NOFRAME) if fullscreen else 0
         self._screen = pygame.display.set_mode((width, height), flags)
         pygame.display.set_caption("DrowSAFE")
         self._clock = pygame.time.Clock()
 
-        # Fonts — uses system DejaVu Sans (installed via apt)
-        self._font_large = pygame.font.SysFont("dejavusans", 52, bold=True)
-        self._font_med   = pygame.font.SysFont("dejavusans", 28)
-        self._font_small = pygame.font.SysFont("dejavusans", 20)
-
-        self._ear_low_frames  = 0   # consecutive frames EAR below threshold
-        self._ear_high_frames = 0   # consecutive frames EAR above threshold (grace period)
+        self._font_brand = pygame.font.SysFont("dejavusans", 22, bold=True)
+        self._font_score = pygame.font.SysFont("dejavusans", 64, bold=True)
+        self._font_med   = pygame.font.SysFont("dejavusans", 24, bold=True)
+        self._font_small = pygame.font.SysFont("dejavusans", 18)
+        self._font_tiny  = pygame.font.SysFont("dejavusans", 14, bold=True)
 
         log.info("Dashboard initialised (%dx%d, fullscreen=%s)", width, height, fullscreen)
 
-    def render(
-        self,
-        frame,
-        score: float,
-        alert_level: int,
-        features,
-        fps: float = None,
-        simulated: bool = False,
-    ):
-        """
-        Render one dashboard frame.
+    # -- helpers --------------------------------------------------------------
+    def _vgradient(self, top, bottom):
+        """Fill the screen with a vertical gradient."""
+        h = self._height
+        for y in range(h):
+            t = y / max(1, h - 1)
+            col = (
+                int(top[0] + (bottom[0] - top[0]) * t),
+                int(top[1] + (bottom[1] - top[1]) * t),
+                int(top[2] + (bottom[2] - top[2]) * t),
+            )
+            pygame.draw.line(self._screen, col, (0, y), (self._width, y))
 
-        Parameters
-        ----------
-        frame       : numpy.ndarray (BGR) | None
-        score       : float  — fatigue score 0–100
-        alert_level : int    — 0 / 1 / 2
-        features    : Features | None
-        fps         : float | None
-        simulated   : bool   — show simulation badge if True
-        """
+    def _round_panel(self, rect, fill=PANEL, edge=PANEL_EDGE, radius=12, edge_w=1):
+        pygame.draw.rect(self._screen, fill, rect, border_radius=radius)
+        if edge_w:
+            pygame.draw.rect(self._screen, edge, rect, width=edge_w, border_radius=radius)
+
+    def _arc(self, cx, cy, r, start_deg, end_deg, colour, width):
+        rect = pygame.Rect(cx - r, cy - r, 2 * r, 2 * r)
+        pygame.draw.arc(self._screen, colour, rect,
+                        math.radians(start_deg), math.radians(end_deg), width)
+
+    # -- main render ----------------------------------------------------------
+    def render(self, frame, score, alert_level, features,
+               fps=None, simulated=False, microsleep=False):
         if not _PYGAME_AVAILABLE or self._screen is None:
             return
 
-        # Handle quit events
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self._running = False
@@ -125,138 +134,146 @@ class Dashboard:
                 return
 
         colour = COLOURS[alert_level]
-        self._screen.fill(BG_COLOUR)
+        self._vgradient(BG_TOP, BG_BASE)
 
+        self._draw_title_bar(alert_level, colour, fps, simulated)
+
+        content_top = self.TITLE_H + 8
+        content_bot = self._height - self.BANNER_H - 8
         cam_w = int(self._width * self.CAM_W_RATIO)
-        cam_h = self._height - 60   # Leave space for alert banner
 
-        # --- Camera feed ---
+        cam_rect = pygame.Rect(10, content_top, cam_w - 16, content_bot - content_top)
+        self._round_panel(cam_rect, fill=(20, 21, 25))
         if frame is not None:
-            self._draw_camera(frame, cam_w, cam_h)
+            self._draw_camera(frame, cam_rect)
 
-        # --- Metrics panel ---
-        metrics_x = cam_w + 10
-        self._draw_metrics(metrics_x, score, alert_level, features, colour)
+        metrics_rect = pygame.Rect(cam_w, content_top,
+                                   self._width - cam_w - 10, content_bot - content_top)
+        self._draw_metrics(metrics_rect, score, alert_level, features, colour, microsleep)
 
-        # --- Alert banner (bottom) ---
-        self._draw_alert_banner(alert_level, score, colour)
-
-        # --- FPS ---
-        if fps is not None:
-            fps_surf = self._font_small.render(f"{fps:.1f} fps", True, TEXT_SECONDARY)
-            self._screen.blit(fps_surf, (8, 8))
-
-        # --- Simulation badge ---
-        if simulated:
-            sim_surf = self._font_small.render("⚙ SIMULATION", True, (80, 80, 220))
-            self._screen.blit(sim_surf, (self._width - sim_surf.get_width() - 8, 8))
+        self._draw_alert_banner(alert_level, colour)
 
         pygame.display.flip()
         self._clock.tick(60)
 
-    def _draw_camera(self, frame, cam_w: int, cam_h: int):
-        """Scale and blit the camera frame to the left panel."""
-        import cv2
+    def _draw_title_bar(self, alert_level, colour, fps, simulated):
+        bar = pygame.Rect(0, 0, self._width, self.TITLE_H)
+        pygame.draw.rect(self._screen, (10, 11, 14), bar)
+        pygame.draw.line(self._screen, PANEL_EDGE, (0, self.TITLE_H), (self._width, self.TITLE_H))
 
-        # Normalise to 3-channel
+        # Brand
+        pygame.draw.circle(self._screen, colour, (22, self.TITLE_H // 2), 7)
+        brand = self._font_brand.render("DrowSAFE", True, TEXT_PRIMARY)
+        self._screen.blit(brand, (38, self.TITLE_H // 2 - brand.get_height() // 2))
+
+        # Status pill (centre)
+        label = STATUS_TEXT[alert_level]
+        ls = self._font_tiny.render(label, True, (12, 13, 16) if alert_level == 0 else (255, 255, 255))
+        pill_w = ls.get_width() + 28
+        pill = pygame.Rect(self._width // 2 - pill_w // 2, 8, pill_w, self.TITLE_H - 16)
+        pygame.draw.rect(self._screen, colour, pill, border_radius=14)
+        self._screen.blit(ls, (pill.centerx - ls.get_width() // 2,
+                               pill.centery - ls.get_height() // 2))
+
+        # FPS / sim badge (right)
+        rx = self._width - 10
+        if simulated:
+            sim = self._font_tiny.render("SIMULATION", True, (120, 130, 240))
+            rx -= sim.get_width()
+            self._screen.blit(sim, (rx, self.TITLE_H // 2 - sim.get_height() // 2))
+            rx -= 12
+        if fps is not None:
+            f = self._font_small.render(f"{fps:.1f} fps", True, TEXT_SECONDARY)
+            rx -= f.get_width()
+            self._screen.blit(f, (rx, self.TITLE_H // 2 - f.get_height() // 2))
+
+    def _draw_camera(self, frame, rect):
+        import cv2
         if frame.ndim == 2:
             frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
         elif frame.shape[2] == 4:
             frame = frame[:, :, :3]
 
-        # Scale to fit panel
-        h, w  = frame.shape[:2]
-        scale = min(cam_w / w, cam_h / h)
+        h, w = frame.shape[:2]
+        scale = min(rect.width / w, rect.height / h)
         nw, nh = int(w * scale), int(h * scale)
         frame = cv2.resize(frame, (nw, nh))
-
-        # Convert to pygame Surface using numpy transpose (proven reliable method)
-        # frame is RGB, transpose to (width, height, 3) for surfarray
         surface = pygame.surfarray.make_surface(
             np.ascontiguousarray(np.transpose(frame, (1, 0, 2)))
         )
-
-        # Centre in panel
-        ox = (cam_w - nw) // 2
-        oy = (cam_h - nh) // 2
+        ox = rect.x + (rect.width - nw) // 2
+        oy = rect.y + (rect.height - nh) // 2
         self._screen.blit(surface, (ox, oy))
 
-    def _draw_metrics(self, x: int, score: float, alert_level: int, features, colour):
-        """Draw the right-side metrics panel."""
-        panel_w = self._width - x - 10
-        y = 20
+    def _draw_metrics(self, rect, score, alert_level, features, colour, microsleep):
+        self._round_panel(rect)
+        cx = rect.centerx
+        gy = rect.y + 78
+        r  = 58
 
-        # Score heading
-        s = self._font_small.render("FATIGUE SCORE", True, TEXT_SECONDARY)
-        self._screen.blit(s, (x, y)); y += 24
+        # Gauge track + value arc (270° sweep, starting at 135°)
+        self._arc(cx, gy, r, 135, 135 + 270, TRACK, 12)
+        sweep = 270 * max(0.0, min(1.0, score / 100.0))
+        if sweep > 1:
+            # pygame arc draws counter-clockwise; emulate by drawing small steps
+            self._arc(cx, gy, r, 135, 135 + sweep, colour, 12)
 
-        # Score value — large, coloured
-        s = self._font_large.render(f"{int(score)}", True, colour)
-        self._screen.blit(s, (x, y)); y += 64
+        sval = self._font_score.render(f"{int(score)}", True, colour)
+        self._screen.blit(sval, (cx - sval.get_width() // 2, gy - sval.get_height() // 2 - 4))
+        cap = self._font_tiny.render("FATIGUE", True, TEXT_SECONDARY)
+        self._screen.blit(cap, (cx - cap.get_width() // 2, gy + r - 6))
 
-        # Score bar
-        bar_h = 14
-        pygame.draw.rect(self._screen, (50, 50, 50), (x, y, panel_w, bar_h), border_radius=7)
-        fill_w = int(panel_w * score / 100)
-        if fill_w > 0:
-            pygame.draw.rect(self._screen, colour, (x, y, fill_w, bar_h), border_radius=7)
-        y += bar_h + 20
+        # Metric chips
+        y = gy + r + 28
+        x = rect.x + 16
+        chip_w = rect.width - 32
 
-        # Feature rows
-        def metric_row(label, value_str, warn=False):
+        def chip(label, value_str, frac, warn):
             nonlocal y
-            lc = (231, 76, 60) if warn else TEXT_SECONDARY
-            vc = (231, 76, 60) if warn else TEXT_PRIMARY
-            self._screen.blit(self._font_small.render(label, True, lc), (x, y))
-            self._screen.blit(self._font_small.render(value_str, True, vc), (x + 110, y))
-            y += 26
+            c = COLOURS[2] if warn else colour
+            self._screen.blit(self._font_tiny.render(label, True, TEXT_SECONDARY), (x, y))
+            vs = self._font_med.render(value_str, True, TEXT_PRIMARY if not warn else c)
+            self._screen.blit(vs, (x + chip_w - vs.get_width(), y - 4))
+            # mini-bar
+            by = y + 22
+            pygame.draw.rect(self._screen, TRACK, (x, by, chip_w, 6), border_radius=3)
+            fw = int(chip_w * max(0.0, min(1.0, frac)))
+            if fw > 0:
+                pygame.draw.rect(self._screen, c, (x, by, fw, 6), border_radius=3)
+            y = by + 22
 
         if features:
-            # EAR blink filter:
-            # - Low counter increments while EAR below threshold
-            # - Low counter resets only after EAR_RECOVERY_FRAMES consecutive
-            #   frames above threshold (avoids mid-blink noise resetting it)
-            # - Warning only fires after EAR_CONSEC_FRAMES sustained low frames
-            # - A normal blink (~12 frames) resets cleanly after 3 recovery frames
-            # - Drowsy closure (20+ frames) triggers the warning
-            if features.ear < EAR_THRESHOLD:
-                self._ear_low_frames  += 1
-                self._ear_high_frames  = 0
-            else:
-                self._ear_high_frames += 1
-                if self._ear_high_frames >= EAR_RECOVERY_FRAMES:
-                    self._ear_low_frames  = 0
-                    self._ear_high_frames = 0
-            ear_sustained = self._ear_low_frames >= EAR_CONSEC_FRAMES
-
-            metric_row("EAR",       f"{features.ear:.3f}",
-                       warn=ear_sustained)
-            metric_row("MAR",       f"{features.mar:.3f}",
-                       warn=features.mar > MAR_THRESHOLD)
-            metric_row("Head pitch",f"{features.head_pitch:+.1f}°",
-                       warn=abs(features.head_pitch) > HEAD_PITCH_THRESHOLD)
+            # EAR: closure fraction relative to threshold (1.0 = fully closed)
+            ear_frac = max(0.0, min(1.0, 1.0 - features.ear / max(EAR_THRESHOLD, 1e-6)))
+            chip("EYE CLOSURE (EAR)", f"{features.ear:.2f}", ear_frac,
+                 warn=microsleep)
+            mar_frac = max(0.0, min(1.0, features.mar / max(MAR_THRESHOLD, 1e-6)))
+            chip("YAWN (MAR)", f"{features.mar:.2f}", mar_frac,
+                 warn=features.mar > MAR_THRESHOLD)
+            pitch = features.head_pitch - HEAD_PITCH_OFFSET
+            pitch_frac = max(0.0, min(1.0, pitch / max(HEAD_PITCH_THRESHOLD, 1e-6)))
+            chip("HEAD NOD (PITCH)", f"{pitch:+.0f}°", pitch_frac,
+                 warn=pitch > HEAD_PITCH_THRESHOLD)
         else:
-            metric_row("EAR",       "—")
-            metric_row("MAR",       "—")
-            metric_row("Head pitch","—")
+            chip("EYE CLOSURE (EAR)", "—", 0.0, False)
+            chip("YAWN (MAR)", "—", 0.0, False)
+            chip("HEAD NOD (PITCH)", "—", 0.0, False)
 
-        y += 6
-        # Alert level badge
-        badge_col = colour
-        badge_rect = pygame.Rect(x, y, panel_w, 34)
-        pygame.draw.rect(self._screen, badge_col, badge_rect, border_radius=8)
-        label = LABEL_COLOURS[alert_level]
-        ls    = self._font_small.render(label, True, (255, 255, 255))
-        lx    = badge_rect.centerx - ls.get_width() // 2
-        ly    = badge_rect.centery - ls.get_height() // 2
-        self._screen.blit(ls, (lx, ly))
+        if microsleep:
+            ms = self._font_tiny.render("⚠ MICROSLEEP", True, COLOURS[2])
+            self._screen.blit(ms, (rect.centerx - ms.get_width() // 2, rect.bottom - 24))
 
-    def _draw_alert_banner(self, alert_level: int, score: float, colour):
-        """Draw the bottom alert banner."""
-        bh      = 54
-        by      = self._height - bh
-        banner  = pygame.Rect(0, by, self._width, bh)
-        pygame.draw.rect(self._screen, colour, banner)
+    def _draw_alert_banner(self, alert_level, colour):
+        by = self._height - self.BANNER_H
+        banner = pygame.Rect(0, by, self._width, self.BANNER_H)
+        # horizontal gradient from dim to full colour
+        dim = COLOURS_DIM[alert_level]
+        for xpix in range(0, self._width, 4):
+            t = xpix / self._width
+            col = (int(dim[0] + (colour[0] - dim[0]) * t),
+                   int(dim[1] + (colour[1] - dim[1]) * t),
+                   int(dim[2] + (colour[2] - dim[2]) * t))
+            pygame.draw.rect(self._screen, col, (xpix, by, 4, self.BANNER_H))
 
         if alert_level == 0:
             text = "Driver monitoring active — stay alert"
@@ -264,11 +281,9 @@ class Dashboard:
             text = "⚠  Drowsiness detected — please take a break"
         else:
             text = "⛔  WAKE UP — Pull over immediately!"
-
-        s  = self._font_med.render(text, True, (255, 255, 255))
-        sx = self._width  // 2 - s.get_width()  // 2
-        sy = by + bh // 2 - s.get_height() // 2
-        self._screen.blit(s, (sx, sy))
+        s = self._font_med.render(text, True, (255, 255, 255))
+        self._screen.blit(s, (self._width // 2 - s.get_width() // 2,
+                              by + self.BANNER_H // 2 - s.get_height() // 2))
 
     def is_running(self) -> bool:
         return self._running

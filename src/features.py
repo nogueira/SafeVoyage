@@ -17,6 +17,11 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
+try:
+    from config.config import SMOOTHING_ALPHA
+except Exception:
+    SMOOTHING_ALPHA = 0.0
+
 log = logging.getLogger("drowsafe.features")
 
 
@@ -128,11 +133,24 @@ class FeatureExtractor:
     Call `update_frame_size()` once when frame dimensions are known.
     """
 
-    def __init__(self, frame_w: int = 1280, frame_h: int = 720):
+    def __init__(self, frame_w: int = 1280, frame_h: int = 720,
+                 smoothing_alpha: float = SMOOTHING_ALPHA):
         self.frame_w = frame_w
         self.frame_h = frame_h
+        self._alpha  = max(0.0, min(0.95, smoothing_alpha))
+        self._smoothed = {}   # name -> last smoothed value
         self._build_camera_matrix()
-        log.info("FeatureExtractor ready (%dx%d)", frame_w, frame_h)
+        log.info("FeatureExtractor ready (%dx%d, smoothing=%.2f)",
+                 frame_w, frame_h, self._alpha)
+
+    def _smooth(self, name: str, value: float) -> float:
+        """Exponential moving average to damp per-frame landmark jitter."""
+        if self._alpha <= 0.0:
+            return value
+        prev = self._smoothed.get(name)
+        out = value if prev is None else (self._alpha * prev + (1.0 - self._alpha) * value)
+        self._smoothed[name] = out
+        return out
 
     def update_frame_size(self, frame_w: int, frame_h: int):
         self.frame_w = frame_w
@@ -178,6 +196,15 @@ class FeatureExtractor:
 
         # --- Head pose ---
         pitch, yaw, roll = self._head_pose(landmarks)
+
+        # --- Temporal smoothing (jitter reduction) ---
+        ear   = self._smooth("ear",   ear)
+        ear_l = self._smooth("ear_l", ear_l)
+        ear_r = self._smooth("ear_r", ear_r)
+        mar   = self._smooth("mar",   mar)
+        pitch = self._smooth("pitch", pitch)
+        yaw   = self._smooth("yaw",   yaw)
+        roll  = self._smooth("roll",  roll)
 
         return Features(
             ear          = ear,

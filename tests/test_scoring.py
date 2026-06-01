@@ -10,6 +10,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from src.scoring import FatigueScorer
 from src.features import Features
+from config.config import EAR_THRESHOLD
+
+# A clearly-closed eye is comfortably below the configured threshold,
+# regardless of how EAR_THRESHOLD is tuned.
+CLOSED_EAR = max(0.01, EAR_THRESHOLD - 0.03)
+OPEN_EAR   = EAR_THRESHOLD + 0.19
 
 
 # ---------------------------------------------------------------------------
@@ -25,10 +31,10 @@ def make_features(ear=0.30, mar=0.30, pitch=0.0):
     )
 
 
-AWAKE_FEAT   = make_features(ear=0.32, mar=0.20, pitch=0.0)
-DROWSY_FEAT  = make_features(ear=0.14, mar=0.25, pitch=5.0)  # eyes closed
-YAWNING_FEAT = make_features(ear=0.28, mar=0.75, pitch=0.0)  # yawning
-NODDING_FEAT = make_features(ear=0.28, mar=0.20, pitch=25.0) # head down
+AWAKE_FEAT   = make_features(ear=OPEN_EAR,   mar=0.20, pitch=0.0)
+DROWSY_FEAT  = make_features(ear=CLOSED_EAR, mar=0.25, pitch=5.0)  # eyes closed
+YAWNING_FEAT = make_features(ear=OPEN_EAR,   mar=0.75, pitch=0.0)  # yawning
+NODDING_FEAT = make_features(ear=OPEN_EAR,   mar=0.20, pitch=25.0) # head down
 
 
 # ---------------------------------------------------------------------------
@@ -49,7 +55,8 @@ class TestPERCLOS:
         scorer = FatigueScorer()
         for _ in range(100):
             scorer.update(DROWSY_FEAT)
-        assert scorer.perclos == pytest.approx(1.0, abs=0.01)
+        # ~1.0; the first EAR_RECOVERY_FRAMES frames ramp up the debounce.
+        assert scorer.perclos == pytest.approx(1.0, abs=0.05)
 
     def test_half_closed(self):
         scorer = FatigueScorer()
@@ -120,3 +127,30 @@ class TestFatigueScore:
             f"Yawning scorer ({yawn_score:.1f}) should exceed "
             f"baseline ({base_score:.1f})"
         )
+
+
+# ---------------------------------------------------------------------------
+# Microsleep flag (sustained closure) and PERCLOS debounce
+# ---------------------------------------------------------------------------
+class TestMicrosleep:
+    def test_microsleep_off_when_awake(self):
+        scorer = FatigueScorer()
+        for _ in range(30):
+            scorer.update(AWAKE_FEAT)
+        assert scorer.microsleep is False
+
+    def test_microsleep_on_after_sustained_closure(self):
+        from config.config import EAR_CONSEC_FRAMES
+        scorer = FatigueScorer()
+        for _ in range(EAR_CONSEC_FRAMES + 5):
+            scorer.update(DROWSY_FEAT)
+        assert scorer.microsleep is True
+
+    def test_blink_does_not_trigger_microsleep(self):
+        scorer = FatigueScorer()
+        # Short closure (well under EAR_CONSEC_FRAMES) then recovery.
+        for _ in range(4):
+            scorer.update(DROWSY_FEAT)
+        for _ in range(10):
+            scorer.update(AWAKE_FEAT)
+        assert scorer.microsleep is False

@@ -46,14 +46,17 @@ class TestEuclidean:
 
 class TestAspectRatio:
     def _make_eye_landmarks(self, ear_target: float):
-        v = ear_target
+        # EAR = (|p1-p5| + |p2-p4|) / (2*|p0-p3|). With horizontal span = 1.0,
+        # EAR equals the vertical top-bottom distance. Offset each side by
+        # ear_target/2 so the full vertical span = ear_target.
+        h = ear_target / 2.0
         lms = [FakeLandmark(0.5, 0.5)] * 468
         lms[362] = FakeLandmark(0.0, 0.5)
-        lms[385] = FakeLandmark(0.5, 0.5 - v)
-        lms[387] = FakeLandmark(0.5, 0.5 - v)
+        lms[385] = FakeLandmark(0.5, 0.5 - h)
+        lms[387] = FakeLandmark(0.5, 0.5 - h)
         lms[263] = FakeLandmark(1.0, 0.5)
-        lms[373] = FakeLandmark(0.5, 0.5 + v)
-        lms[380] = FakeLandmark(0.5, 0.5 + v)
+        lms[373] = FakeLandmark(0.5, 0.5 + h)
+        lms[380] = FakeLandmark(0.5, 0.5 + h)
         return lms
 
     def test_ear_open_eye(self):

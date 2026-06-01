@@ -8,8 +8,8 @@ Every face is different. The default thresholds in `config/config.py` are based 
 
 | Parameter | Default | What it controls |
 |---|---|---|
-| `EAR_THRESHOLD` | 0.22 | Eye considered "closed" below this |
-| `MAR_THRESHOLD` | 0.60 | Mouth considered "yawning" above this |
+| `EAR_THRESHOLD` | 0.13 | Eye considered "closed" below this |
+| `MAR_THRESHOLD` | 0.45 | Mouth considered "yawning" above this |
 | `HEAD_PITCH_THRESHOLD` | 20° | Forward nod angle |
 | `PERCLOS_THRESHOLD` | 0.15 | Fraction of closed frames → drowsy |
 

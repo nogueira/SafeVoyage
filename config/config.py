@@ -10,7 +10,12 @@ CAMERA_INDEX         = 0       # libcamera device index (0 = first camera)
 CAMERA_FLIP          = True   # Flip 180° — set True if camera is mounted upside down
 FRAME_WIDTH          = 1280    # Capture resolution width  (pixels)
 FRAME_HEIGHT         = 720     # Capture resolution height (pixels)
-FRAME_RATE           = 30      # Target capture FPS
+FRAME_RATE           = 30      # Target capture FPS (nominal; real pipeline FPS is lower)
+
+# --- Signal smoothing ---
+# Exponential moving average applied to raw per-frame features to reduce
+# landmark jitter. 0.0 = no smoothing, ->1.0 = heavier smoothing (more lag).
+SMOOTHING_ALPHA      = 0.4
 
 # --- Display ---
 DISPLAY_WIDTH        = 800     # RPi Touch Display v1.1 native width
@@ -34,6 +39,9 @@ MAR_CONSEC_FRAMES    = 15     # Consecutive frames above threshold to confirm ya
 # Estimated via PnP solve on 6 canonical facial landmarks.
 HEAD_PITCH_THRESHOLD   = 20   # Forward nod angle in degrees (positive = downward)
 HEAD_NOD_CONSEC_FRAMES = 20   # Frames of nodding to contribute to score
+HEAD_PITCH_OFFSET      = 0    # Resting-pitch calibration offset (deg). Set to the
+                                  # driver's natural upright pitch so the camera
+                                  # mount angle is subtracted out before thresholding.
 
 # --- PERCLOS ---
 # Percentage of Eye Closure: fraction of frames where eyes were closed
