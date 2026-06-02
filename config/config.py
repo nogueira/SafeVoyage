@@ -7,7 +7,7 @@
 
 # --- Camera ---
 CAMERA_INDEX         = 0       # libcamera device index (0 = first camera)
-CAMERA_FLIP          = True   # Flip vertical — set True se a câmera está de cabeça para baixo
+CAMERA_FLIP          = False   # Flip vertical — set True se a câmera está de cabeça para baixo
 FRAME_WIDTH          = 1280    # Capture resolution width  (pixels)
 FRAME_HEIGHT         = 720     # Capture resolution height (pixels)
 FRAME_RATE           = 30      # Target capture FPS (nominal; real pipeline FPS is lower)
