@@ -21,12 +21,15 @@ class SimulatedCamera:
     pipeline runs end-to-end without any physical camera.
     """
 
-    def __init__(self, width: int = 1280, height: int = 720, fps: int = 30):
+    def __init__(self, width: int = 1280, height: int = 720, fps: int = 30,
+                 flip: bool = False):
         self.width  = width
         self.height = height
         self.fps    = fps
+        self._flip  = flip
         self._frame_count = 0
-        log.info("SimulatedCamera ready (%dx%d) — no physical camera needed.", width, height)
+        log.info("SimulatedCamera ready (%dx%d, flip=%s) — no physical camera needed.",
+                 width, height, flip)
 
     def read(self):
         self._frame_count += 1
@@ -43,8 +46,11 @@ class SimulatedCamera:
             frame, "SIMULATION MODE — awaiting camera",
             (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 80, 80), 1,
         )
-        # Output RGB to match picamera2 native format used throughout pipeline
-        return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        # Convert BGR → RGB (pipeline-wide standard)
+        frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        if self._flip:
+            frame = cv2.flip(frame, -1)
+        return frame
 
     def release(self):
         log.info("SimulatedCamera released.")
@@ -74,7 +80,7 @@ class Picamera2Camera:
         )
         self._cam.configure(config)
         self._cam.start()
-        log.info("Picamera2 started: %dx%d @ %d fps", width, height, fps)
+        log.info("Picamera2 started: %dx%d @ %d fps (flip=%s)", width, height, fps, flip)
 
     def read(self):
         frame = self._cam.capture_array("main")
@@ -107,6 +113,10 @@ class Camera:
       1. picamera2  — preferred on Pi 5 Bookworm (libcamera native)
       2. OpenCV VideoCapture(0) — fallback for USB cameras / testing
       3. SimulatedCamera — fallback when no camera hardware is present
+
+    All backends output RGB frames. The `flip` parameter applies a 180°
+    rotation (cv2.flip code -1) uniformly across every backend, so the
+    rest of the pipeline never needs to know about physical mounting orientation.
     """
 
     def __init__(self, width: int = 1280, height: int = 720, fps: int = 30,
@@ -114,10 +124,11 @@ class Camera:
         self.width  = width
         self.height = height
         self.fps    = fps
+        self._flip  = flip
         self._backend = None
 
         if simulate:
-            self._backend = SimulatedCamera(width, height, fps)
+            self._backend = SimulatedCamera(width, height, fps, flip=flip)
             return
 
         self._open(width, height, fps, flip)
@@ -140,8 +151,8 @@ class Camera:
             if cap.isOpened():
                 ret, frame = cap.read()
                 if ret and frame is not None:
-                    self._backend = _OpenCVCamera(cap)
-                    log.info("Camera backend: OpenCV VideoCapture")
+                    self._backend = _OpenCVCamera(cap, flip=flip)
+                    log.info("Camera backend: OpenCV VideoCapture (flip=%s)", flip)
                     return
             cap.release()
         except Exception as e:
@@ -152,7 +163,7 @@ class Camera:
             "No physical camera available — falling back to SimulatedCamera. "
             "Connect the Camera Module 3 and ensure picamera2 is installed."
         )
-        self._backend = SimulatedCamera(width, height, fps)
+        self._backend = SimulatedCamera(width, height, fps, flip=flip)
 
     def read(self):
         return self._backend.read() if self._backend else None
@@ -179,13 +190,25 @@ class Camera:
 
 
 class _OpenCVCamera:
-    """Thin wrapper to make OpenCV VideoCapture fit the same interface."""
-    def __init__(self, cap):
-        self._cap = cap
+    """
+    Thin wrapper to make OpenCV VideoCapture fit the same interface.
+
+    Converts BGR (OpenCV native) → RGB (pipeline-wide standard) and
+    applies the 180° flip when the camera is mounted upside down.
+    """
+    def __init__(self, cap, flip: bool = False):
+        self._cap  = cap
+        self._flip = flip
 
     def read(self):
         ret, frame = self._cap.read()
-        return frame if ret else None
+        if not ret or frame is None:
+            return None
+        # OpenCV captures in BGR — convert to RGB to match picamera2 output.
+        frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        if self._flip:
+            frame = cv2.flip(frame, -1)
+        return frame
 
     def release(self):
         self._cap.release()
