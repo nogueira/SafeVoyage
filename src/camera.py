@@ -49,7 +49,7 @@ class SimulatedCamera:
         # Convert BGR → RGB (pipeline-wide standard)
         frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         if self._flip:
-            frame = cv2.flip(frame, -1)
+            frame = cv2.flip(frame, 0)
         return frame
 
     def release(self):
@@ -96,7 +96,7 @@ class Picamera2Camera:
             frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
         if self._flip:
-            frame = cv2.flip(frame, -1)
+            frame = cv2.flip(frame, 0)
         return frame
 
     def release(self):
@@ -115,7 +115,7 @@ class Camera:
       3. SimulatedCamera — fallback when no camera hardware is present
 
     All backends output RGB frames. The `flip` parameter applies a 180°
-    rotation (cv2.flip code -1) uniformly across every backend, so the
+    flip vertical (cv2.flip code 0) uniformly across every backend, so the
     rest of the pipeline never needs to know about physical mounting orientation.
     """
 
@@ -207,7 +207,7 @@ class _OpenCVCamera:
         # OpenCV captures in BGR — convert to RGB to match picamera2 output.
         frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         if self._flip:
-            frame = cv2.flip(frame, -1)
+            frame = cv2.flip(frame, 0)
         return frame
 
     def release(self):
